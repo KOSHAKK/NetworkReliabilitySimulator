@@ -1,6 +1,8 @@
+import csv
 import random
 import tkinter as tk
-from tkinter import messagebox, ttk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
 
 
 def reliability_star(n, pv, pk, pc):
@@ -47,8 +49,8 @@ class ReliabilityApp(tk.Tk):
         super().__init__()
 
         self.title("Моделювання надійності мережі")
-        self.geometry("760x560")
-        self.minsize(680, 500)
+        self.geometry("820x640")
+        self.minsize(760, 600)
 
         self._configure_style()
         self._create_variables()
@@ -125,6 +127,9 @@ class ReliabilityApp(tk.Tk):
         ttk.Button(buttons, text="Порівняти", command=self.compare).pack(fill="x", pady=3)
         ttk.Button(buttons, text="Показати таблицю", command=self.show_table).pack(fill="x", pady=3)
         ttk.Button(buttons, text="Монте-Карло", command=self.simulate).pack(fill="x", pady=3)
+        ttk.Button(buttons, text="Імпортувати з файлу", command=self.import_from_file).pack(fill="x", pady=3)
+        ttk.Button(buttons, text="Експортувати в TXT", command=self.export_to_txt).pack(fill="x", pady=3)
+        ttk.Button(buttons, text="Експортувати в CSV", command=self.export_to_csv).pack(fill="x", pady=3)
         ttk.Button(buttons, text="Очистити результат", command=self.clear_results).pack(fill="x", pady=3)
 
         self._update_center_state()
@@ -209,9 +214,238 @@ class ReliabilityApp(tk.Tk):
     def _set_result(self, text):
         self.result_label.configure(text=text)
 
+    def _normalize_import_key(self, key):
+        aliases = {
+            "topology": "topology",
+            "topologia": "topology",
+            "топологія": "topology",
+            "топология": "topology",
+            "n": "n",
+            "nodes": "n",
+            "вузли": "n",
+            "кількість вузлів": "n",
+            "pv": "pv",
+            "надійність вузла": "pv",
+            "pk": "pk",
+            "надійність каналу": "pk",
+            "pc": "pc",
+            "надійність центру": "pc",
+            "experiments": "experiments",
+            "експерименти": "experiments",
+            "кількість експериментів": "experiments",
+        }
+        return aliases.get(key.strip().lower())
+
+    def _normalize_topology_value(self, value):
+        normalized = value.strip().lower()
+        if normalized in ("star", "зірка", "зіркова"):
+            return "star"
+        if normalized in ("ring", "кільце", "кільцева"):
+            return "ring"
+        raise ValueError("Топологія має бути 'star'/'зірка' або 'ring'/'кільце'.")
+
+    def _parse_txt_file(self, path):
+        data = {}
+        with path.open("r", encoding="utf-8-sig") as file:
+            for line_number, line in enumerate(file, start=1):
+                stripped = line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+
+                if "=" in stripped:
+                    key, value = stripped.split("=", 1)
+                elif ":" in stripped:
+                    key, value = stripped.split(":", 1)
+                else:
+                    raise ValueError(f"Рядок {line_number}: очікується формат 'ключ=значення'.")
+
+                field = self._normalize_import_key(key)
+                if field:
+                    data[field] = value.strip()
+
+        return data
+
+    def _parse_csv_file(self, path):
+        with path.open("r", encoding="utf-8-sig", newline="") as file:
+            rows = [row for row in csv.reader(file) if any(cell.strip() for cell in row)]
+
+        if not rows:
+            return {}
+
+        if [cell.strip().lower() for cell in rows[0][:3]] == ["section", "key", "value"]:
+            data = {}
+            for row in rows[1:]:
+                if len(row) >= 3 and row[0].strip().lower() == "input":
+                    field = self._normalize_import_key(row[1])
+                    if field:
+                        data[field] = row[2].strip()
+            return data
+
+        headers = [self._normalize_import_key(cell) for cell in rows[0]]
+        if any(headers) and len(rows) > 1:
+            data = {}
+            for index, field in enumerate(headers):
+                if field and index < len(rows[1]):
+                    data[field] = rows[1][index].strip()
+            return data
+
+        data = {}
+        for line_number, row in enumerate(rows, start=1):
+            if len(row) < 2:
+                raise ValueError(f"Рядок {line_number}: очікується формат 'ключ,значення'.")
+            field = self._normalize_import_key(row[0])
+            if field:
+                data[field] = row[1].strip()
+        return data
+
+    def _apply_imported_data(self, data):
+        if not data:
+            raise ValueError("Файл не містить відомих полів для імпорту.")
+
+        previous = {
+            "topology": self.topology_var.get(),
+            "n": self.n_var.get(),
+            "pv": self.pv_var.get(),
+            "pk": self.pk_var.get(),
+            "pc": self.pc_var.get(),
+            "experiments": self.experiments_var.get(),
+        }
+
+        if "topology" in data:
+            self.topology_var.set(self._normalize_topology_value(data["topology"]))
+        if "n" in data:
+            self.n_var.set(data["n"])
+        if "pv" in data:
+            self.pv_var.set(data["pv"])
+        if "pk" in data:
+            self.pk_var.set(data["pk"])
+        if "pc" in data:
+            self.pc_var.set(data["pc"])
+        if "experiments" in data:
+            self.experiments_var.set(data["experiments"])
+
+        self._update_center_state()
+        try:
+            self._read_inputs(need_experiments=True)
+        except ValueError:
+            self.topology_var.set(previous["topology"])
+            self.n_var.set(previous["n"])
+            self.pv_var.set(previous["pv"])
+            self.pk_var.set(previous["pk"])
+            self.pc_var.set(previous["pc"])
+            self.experiments_var.set(previous["experiments"])
+            self._update_center_state()
+            raise
+
+    def import_from_file(self):
+        path = filedialog.askopenfilename(
+            title="Імпорт вхідних даних",
+            filetypes=(
+                ("Текстові та CSV файли", "*.txt *.csv"),
+                ("Текстові файли", "*.txt"),
+                ("CSV файли", "*.csv"),
+                ("Усі файли", "*.*"),
+            ),
+        )
+        if not path:
+            return
+
+        path = Path(path)
+        try:
+            if path.suffix.lower() == ".txt":
+                data = self._parse_txt_file(path)
+            elif path.suffix.lower() == ".csv":
+                data = self._parse_csv_file(path)
+            else:
+                raise ValueError("Підтримуються тільки файли .txt та .csv.")
+
+            self._apply_imported_data(data)
+        except (OSError, ValueError, csv.Error) as error:
+            self._show_error(error)
+            return
+
+        self._set_result(
+            "Дані імпортовано з файлу:\n"
+            f"{path.name}\n\n"
+            "Підтримані поля: topology, n, pv, pk, pc, experiments."
+        )
+
     def _clear_table(self):
         for row in self.table.get_children():
             self.table.delete(row)
+
+    def _collect_export_data(self):
+        inputs = {
+            "topology": "зірка" if self.topology_var.get() == "star" else "кільце",
+            "n": self.n_var.get(),
+            "pv": self.pv_var.get(),
+            "pk": self.pk_var.get(),
+            "pc": self.pc_var.get(),
+            "experiments": self.experiments_var.get(),
+        }
+        table_rows = [self.table.item(row, "values") for row in self.table.get_children()]
+        return inputs, self.result_label.cget("text"), table_rows
+
+    def export_to_txt(self):
+        path = filedialog.asksaveasfilename(
+            title="Експорт у TXT",
+            defaultextension=".txt",
+            filetypes=(("Текстові файли", "*.txt"), ("Усі файли", "*.*")),
+        )
+        if not path:
+            return
+
+        inputs, result, table_rows = self._collect_export_data()
+        try:
+            with Path(path).open("w", encoding="utf-8") as file:
+                file.write("Вхідні дані\n")
+                for key, value in inputs.items():
+                    file.write(f"{key}={value}\n")
+
+                file.write("\nРезультат\n")
+                file.write(f"{result}\n")
+
+                if table_rows:
+                    file.write("\nТаблиця\n")
+                    file.write("Вузлів\tЗірка\tКільце\n")
+                    for row in table_rows:
+                        file.write("\t".join(row) + "\n")
+        except OSError as error:
+            self._show_error(error)
+            return
+
+        self._set_result(f"Дані експортовано у TXT файл:\n{Path(path).name}")
+
+    def export_to_csv(self):
+        path = filedialog.asksaveasfilename(
+            title="Експорт у CSV",
+            defaultextension=".csv",
+            filetypes=(("CSV файли", "*.csv"), ("Усі файли", "*.*")),
+        )
+        if not path:
+            return
+
+        inputs, result, table_rows = self._collect_export_data()
+        try:
+            with Path(path).open("w", encoding="utf-8-sig", newline="") as file:
+                writer = csv.writer(file)
+                writer.writerow(("section", "key", "value"))
+                for key, value in inputs.items():
+                    writer.writerow(("input", key, value))
+
+                writer.writerow(())
+                writer.writerow(("result", "text", result))
+
+                if table_rows:
+                    writer.writerow(())
+                    writer.writerow(("table", "nodes", "star", "ring"))
+                    for row in table_rows:
+                        writer.writerow(("table", *row))
+        except (OSError, csv.Error) as error:
+            self._show_error(error)
+            return
+
+        self._set_result(f"Дані експортовано у CSV файл:\n{Path(path).name}")
 
     def calculate_one(self):
         try:
