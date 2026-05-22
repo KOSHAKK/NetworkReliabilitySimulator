@@ -15,6 +15,16 @@ def reliability_ring(n, pv, pk):
     return (pv ** n) * (pk ** n)
 
 
+def reliability_bus(n, pv, pk):
+    # Для шини всі вузли залежать від одного спільного каналу передачі.
+    return (pv ** n) * pk
+
+
+def reliability_tree(n, pv, pk):
+    # Дерево з n вузлів має n - 1 каналів між ними.
+    return (pv ** n) * (pk ** (n - 1))
+
+
 def monte_carlo_star(n, pv, pk, pc, experiments):
     success = 0
 
@@ -42,6 +52,42 @@ def monte_carlo_ring(n, pv, pk, experiments):
             success += 1
 
     return success / experiments
+
+
+def monte_carlo_bus(n, pv, pk, experiments):
+    success = 0
+
+    for _ in range(experiments):
+        # У шині перевіряємо всі вузли і спільний канал.
+        nodes = all(random.random() <= pv for _ in range(n))
+        bus_channel = random.random() <= pk
+
+        if nodes and bus_channel:
+            success += 1
+
+    return success / experiments
+
+
+def monte_carlo_tree(n, pv, pk, experiments):
+    success = 0
+
+    for _ in range(experiments):
+        # Для дерева з n вузлів потрібно n - 1 справних каналів.
+        nodes = all(random.random() <= pv for _ in range(n))
+        channels = all(random.random() <= pk for _ in range(n - 1))
+
+        if nodes and channels:
+            success += 1
+
+    return success / experiments
+
+
+TOPOLOGY_LABELS = {
+    "star": "Зірка",
+    "ring": "Кільце",
+    "bus": "Шина",
+    "tree": "Дерево",
+}
 
 
 class ReliabilityApp(tk.Tk):
@@ -113,12 +159,26 @@ class ReliabilityApp(tk.Tk):
             variable=self.topology_var,
             command=self._update_center_state,
         ).grid(row=1, column=1, sticky="w")
+        ttk.Radiobutton(
+            input_frame,
+            text="Шина",
+            value="bus",
+            variable=self.topology_var,
+            command=self._update_center_state,
+        ).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        ttk.Radiobutton(
+            input_frame,
+            text="Дерево",
+            value="tree",
+            variable=self.topology_var,
+            command=self._update_center_state,
+        ).grid(row=2, column=1, sticky="w", pady=(4, 0))
 
-        self._add_entry(input_frame, "Кількість вузлів n", self.n_var, 2)
-        self._add_entry(input_frame, "Надійність вузла Pv", self.pv_var, 4)
-        self._add_entry(input_frame, "Надійність каналу Pk", self.pk_var, 6)
-        self.pc_entry = self._add_entry(input_frame, "Надійність центру Pc", self.pc_var, 8)
-        self._add_entry(input_frame, "Кількість експериментів", self.experiments_var, 10)
+        self._add_entry(input_frame, "Кількість вузлів n", self.n_var, 3)
+        self._add_entry(input_frame, "Надійність вузла Pv", self.pv_var, 5)
+        self._add_entry(input_frame, "Надійність каналу Pk", self.pk_var, 7)
+        self.pc_entry = self._add_entry(input_frame, "Надійність центру Pc", self.pc_var, 9)
+        self._add_entry(input_frame, "Кількість експериментів", self.experiments_var, 11)
 
         buttons = ttk.Frame(parent)
         buttons.pack(fill="x", pady=14)
@@ -158,14 +218,18 @@ class ReliabilityApp(tk.Tk):
         table_frame = ttk.LabelFrame(parent, text="Таблиця", padding=12)
         table_frame.pack(fill="both", expand=True, pady=(14, 0))
 
-        columns = ("nodes", "star", "ring")
+        columns = ("nodes", "star", "ring", "bus", "tree")
         self.table = ttk.Treeview(table_frame, columns=columns, show="headings")
         self.table.heading("nodes", text="Вузлів")
         self.table.heading("star", text="Зірка")
         self.table.heading("ring", text="Кільце")
+        self.table.heading("bus", text="Шина")
+        self.table.heading("tree", text="Дерево")
         self.table.column("nodes", width=90, anchor="center")
-        self.table.column("star", width=140, anchor="center")
-        self.table.column("ring", width=140, anchor="center")
+        self.table.column("star", width=110, anchor="center")
+        self.table.column("ring", width=110, anchor="center")
+        self.table.column("bus", width=110, anchor="center")
+        self.table.column("tree", width=110, anchor="center")
         self.table.pack(side="left", fill="both", expand=True)
 
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.table.yview)
@@ -214,12 +278,35 @@ class ReliabilityApp(tk.Tk):
     def _set_result(self, text):
         self.result_label.configure(text=text)
 
+    def _calculate_reliability(self, topology, n, pv, pk, pc):
+        if topology == "star":
+            return reliability_star(n, pv, pk, pc)
+        if topology == "ring":
+            return reliability_ring(n, pv, pk)
+        if topology == "bus":
+            return reliability_bus(n, pv, pk)
+        if topology == "tree":
+            return reliability_tree(n, pv, pk)
+        raise ValueError("Невідома топологія.")
+
+    def _simulate_reliability(self, topology, n, pv, pk, pc, experiments):
+        if topology == "star":
+            return monte_carlo_star(n, pv, pk, pc, experiments)
+        if topology == "ring":
+            return monte_carlo_ring(n, pv, pk, experiments)
+        if topology == "bus":
+            return monte_carlo_bus(n, pv, pk, experiments)
+        if topology == "tree":
+            return monte_carlo_tree(n, pv, pk, experiments)
+        raise ValueError("Невідома топологія.")
+
     def _normalize_import_key(self, key):
         aliases = {
             "topology": "topology",
             "topologia": "topology",
             "топологія": "topology",
             "топология": "topology",
+            "тип топології": "topology",
             "n": "n",
             "nodes": "n",
             "вузли": "n",
@@ -242,7 +329,14 @@ class ReliabilityApp(tk.Tk):
             return "star"
         if normalized in ("ring", "кільце", "кільцева"):
             return "ring"
-        raise ValueError("Топологія має бути 'star'/'зірка' або 'ring'/'кільце'.")
+        if normalized in ("bus", "шина", "шинна"):
+            return "bus"
+        if normalized in ("tree", "дерево", "деревоподібна"):
+            return "tree"
+        raise ValueError(
+            "Топологія має бути 'star'/'зірка', 'ring'/'кільце', "
+            "'bus'/'шина' або 'tree'/'дерево'."
+        )
 
     def _parse_txt_file(self, path):
         data = {}
@@ -376,7 +470,7 @@ class ReliabilityApp(tk.Tk):
 
     def _collect_export_data(self):
         inputs = {
-            "topology": "зірка" if self.topology_var.get() == "star" else "кільце",
+            "topology": TOPOLOGY_LABELS[self.topology_var.get()].lower(),
             "n": self.n_var.get(),
             "pv": self.pv_var.get(),
             "pk": self.pk_var.get(),
@@ -407,9 +501,9 @@ class ReliabilityApp(tk.Tk):
 
                 if table_rows:
                     file.write("\nТаблиця\n")
-                    file.write("Вузлів\tЗірка\tКільце\n")
+                    file.write("Вузлів\tЗірка\tКільце\tШина\tДерево\n")
                     for row in table_rows:
-                        file.write("\t".join(row) + "\n")
+                        file.write("\t".join(str(value) for value in row) + "\n")
         except OSError as error:
             self._show_error(error)
             return
@@ -438,7 +532,7 @@ class ReliabilityApp(tk.Tk):
 
                 if table_rows:
                     writer.writerow(())
-                    writer.writerow(("table", "nodes", "star", "ring"))
+                    writer.writerow(("table", "nodes", "star", "ring", "bus", "tree"))
                     for row in table_rows:
                         writer.writerow(("table", *row))
         except (OSError, csv.Error) as error:
@@ -454,12 +548,9 @@ class ReliabilityApp(tk.Tk):
             self._show_error(error)
             return
 
-        if self.topology_var.get() == "star":
-            result = reliability_star(n, pv, pk, pc)
-            self._set_result(f"Надійність мережі 'зірка': {result:.4f}")
-        else:
-            result = reliability_ring(n, pv, pk)
-            self._set_result(f"Надійність мережі 'кільце': {result:.4f}")
+        topology = self.topology_var.get()
+        result = self._calculate_reliability(topology, n, pv, pk, pc)
+        self._set_result(f"Надійність мережі '{TOPOLOGY_LABELS[topology].lower()}': {result:.4f}")
 
     def compare(self):
         try:
@@ -468,22 +559,28 @@ class ReliabilityApp(tk.Tk):
             self._show_error(error)
             return
 
-        star = reliability_star(n, pv, pk, pc)
-        ring = reliability_ring(n, pv, pk)
+        results = {
+            topology: self._calculate_reliability(topology, n, pv, pk, pc)
+            for topology in TOPOLOGY_LABELS
+        }
+        best_value = max(results.values())
+        winners = [
+            TOPOLOGY_LABELS[topology].lower()
+            for topology, value in results.items()
+            if value == best_value
+        ]
 
-        if star > ring:
-            winner = "Більш надійною є топологія 'зірка'."
-        elif ring > star:
-            winner = "Більш надійною є топологія 'кільце'."
+        if len(winners) == 1:
+            winner = f"Більш надійною є топологія '{winners[0]}'."
         else:
-            winner = "Обидві топології мають однакову надійність."
+            winner = "Найкращий результат мають топології: " + ", ".join(winners) + "."
 
-        self._set_result(
-            "Порівняння топологій:\n"
-            f"Зірка:  {star:.4f}\n"
-            f"Кільце: {ring:.4f}\n"
-            f"{winner}"
-        )
+        lines = ["Порівняння топологій:"]
+        for topology, value in results.items():
+            lines.append(f"{TOPOLOGY_LABELS[topology]}: {value:.4f}")
+        lines.append(winner)
+
+        self._set_result("\n".join(lines))
 
     def show_table(self):
         try:
@@ -497,7 +594,13 @@ class ReliabilityApp(tk.Tk):
             # Таблиця показує, як змінюється надійність при збільшенні кількості вузлів.
             star = reliability_star(n, pv, pk, pc)
             ring = reliability_ring(n, pv, pk)
-            self.table.insert("", "end", values=(n, f"{star:.4f}", f"{ring:.4f}"))
+            bus = reliability_bus(n, pv, pk)
+            tree = reliability_tree(n, pv, pk)
+            self.table.insert(
+                "",
+                "end",
+                values=(n, f"{star:.4f}", f"{ring:.4f}", f"{bus:.4f}", f"{tree:.4f}"),
+            )
 
         self._set_result("Таблицю залежності надійності від кількості вузлів побудовано.")
 
@@ -508,18 +611,14 @@ class ReliabilityApp(tk.Tk):
             self._show_error(error)
             return
 
-        star_formula = reliability_star(n, pv, pk, pc)
-        ring_formula = reliability_ring(n, pv, pk)
-        star_sim = monte_carlo_star(n, pv, pk, pc, experiments)
-        ring_sim = monte_carlo_ring(n, pv, pk, experiments)
+        lines = ["Результати моделювання:"]
+        for topology in TOPOLOGY_LABELS:
+            formula = self._calculate_reliability(topology, n, pv, pk, pc)
+            simulation = self._simulate_reliability(topology, n, pv, pk, pc, experiments)
+            lines.append(f"{TOPOLOGY_LABELS[topology]} за формулою: {formula:.4f}")
+            lines.append(f"{TOPOLOGY_LABELS[topology]} Монте-Карло: {simulation:.4f}")
 
-        self._set_result(
-            "Результати моделювання:\n"
-            f"Зірка за формулою:  {star_formula:.4f}\n"
-            f"Зірка Монте-Карло:  {star_sim:.4f}\n"
-            f"Кільце за формулою: {ring_formula:.4f}\n"
-            f"Кільце Монте-Карло: {ring_sim:.4f}"
-        )
+        self._set_result("\n".join(lines))
 
     def clear_results(self):
         self._set_result("Введіть дані та натисніть потрібну дію.")
